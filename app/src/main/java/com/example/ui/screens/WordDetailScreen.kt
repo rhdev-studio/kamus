@@ -45,7 +45,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
@@ -72,9 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +93,6 @@ import com.example.ui.vm.DetailUiState
 import com.example.ui.vm.WordDetailViewModel
 import kotlinx.coroutines.launch
 
-@Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WordDetailScreen(
@@ -110,7 +106,6 @@ fun WordDetailScreen(
     val activeTtsIsEnglish by viewModel.activeTtsIsEnglish.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val kamusColors = LocalKamusColors.current
-    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -248,12 +243,6 @@ fun WordDetailScreen(
                             ttsState = ttsState,
                             activeTtsIsEnglish = activeTtsIsEnglish,
                             onSpeak = viewModel::speakHeadword,
-                            onCopyForm = { value ->
-                                clipboard.setText(AnnotatedString(value))
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(strings.detailCopiedMessage(value))
-                                }
-                            },
                             onOpenEntry = onOpenEntry,
                         )
                     }
@@ -270,7 +259,6 @@ private fun DetailBody(
     ttsState: TtsState,
     activeTtsIsEnglish: Boolean?,
     onSpeak: () -> Unit,
-    onCopyForm: (String) -> Unit,
     onOpenEntry: (Int) -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -356,10 +344,7 @@ private fun DetailBody(
         val forms = detail.verbForms
         if (forms != null) {
             item(key = "verb_forms") {
-                VerbFormsStrip(
-                    forms = forms,
-                    onCopy = onCopyForm,
-                )
+                VerbFormsStrip(forms = forms)
             }
         }
 
@@ -562,7 +547,6 @@ private fun PronunciationBar(
 @Composable
 private fun VerbFormsStrip(
     forms: VerbForms,
-    onCopy: (String) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     val kamusColors = LocalKamusColors.current
@@ -579,24 +563,12 @@ private fun VerbFormsStrip(
             .fillMaxWidth()
             .testTag("verb_forms_strip"),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = strings.detailVerbFormsTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = strings.detailTapToCopy,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = strings.detailVerbFormsTitle,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier
@@ -608,8 +580,6 @@ private fun VerbFormsStrip(
                 Surface(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 96.dp, minHeight = 64.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onCopy(word) }
                         .testTag("verb_form_card_$word"),
                     shape = RoundedCornerShape(16.dp),
                     color = kamusColors.verbStripBg,
@@ -619,22 +589,11 @@ private fun VerbFormsStrip(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                modifier = Modifier.size(11.dp),
-                            )
-                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = word,
@@ -869,15 +828,24 @@ private fun ListenActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val borderAlpha = if (isSpeaking || isLoading) 0.55f else 0.22f
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) contentColor.copy(alpha = borderAlpha) else Color.Transparent,
+        ),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
-            disabledContainerColor = containerColor.copy(alpha = 0.4f),
-            disabledContentColor = contentColor.copy(alpha = 0.7f),
+            disabledContainerColor = containerColor.copy(alpha = 0.45f),
+            disabledContentColor = contentColor.copy(alpha = 0.55f),
+        ),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
         ),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         modifier = modifier.heightIn(min = 52.dp),

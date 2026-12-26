@@ -5,7 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -36,8 +34,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Storage
 import java.text.NumberFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,16 +63,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.data.model.DbStats
 import com.example.data.pack.PackDescriptor
 import com.example.data.pack.PackInstallState
@@ -97,19 +90,19 @@ private val LICENSE_SOURCES = listOf(
     DataLicenseSource(
         name = "Kaikki.org / Wiktionary",
         license = "CC BY-SA 4.0",
-        role = "Structured definitions, examples, IPA phonetics, verb forms (V1/V2/V3/V-ing), EN synonyms & antonyms.",
+        role = "Definitions, examples, IPA pronunciations, and verb forms.",
         url = "https://kaikki.org/",
     ),
     DataLicenseSource(
-        name = "WordNet Bahasa (wn-msa)",
+        name = "WordNet Bahasa",
         license = "MIT License",
-        role = "Indonesian semantic links, synsets, synonyms & antonyms filtered to Indonesian/Both (I/B) verified tags.",
+        role = "Indonesian synonyms and antonyms.",
         url = "https://github.com/wn-msa/wn-msa",
     ),
     DataLicenseSource(
-        name = "FreeDict (eng-ind / ind-eng)",
+        name = "FreeDict",
         license = "GPL / CC BY-SA",
-        role = "Concise 1-line short glosses for instant autocomplete and direct ID↔EN translation mappings.",
+        role = "Concise Indonesian–English translation glosses.",
         url = "https://freedict.org/",
     ),
 )
@@ -131,6 +124,7 @@ fun AboutScreen(
 
     var manifestUrlInput by remember { mutableStateOf("") }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
 
     LaunchedEffect(prefs.packManifestUrl) {
         if (manifestUrlInput.isBlank() && prefs.packManifestUrl.isNotBlank()) {
@@ -207,10 +201,12 @@ fun AboutScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-            // Header
+            // Clean Setting Header
             item(key = "header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -223,33 +219,14 @@ fun AboutScreen(
                             tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 2.dp,
-                        color = Color(0xFFEEF2F5),
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_kamus_foreground),
-                            contentDescription = strings.appName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.aboutTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = strings.aboutTagline,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.aboutTitle,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
             }
 
@@ -377,47 +354,7 @@ fun AboutScreen(
                 )
             }
 
-            // Offline DB Stats
-            item(key = "db_stats") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Storage,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = strings.dbStatsTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        StatRow(strings.dbEntriesLabel, stats?.entryCount?.toString() ?: "...")
-                        StatRow(strings.dbInflectionsLabel, stats?.inflectionCount?.toString() ?: "...")
-                        StatRow(strings.dbVersionLabel, stats?.seedVersion ?: "...")
-                        if (stats?.isFullPack == true && (stats?.installedSizeBytes ?: 0L) > 0L) {
-                            StatRow(
-                                strings.packSizeLabel,
-                                Formatter.formatShortFileSize(context, stats?.installedSizeBytes ?: 0L),
-                            )
-                        }
-                        StatRow(strings.dbStorageLabel, strings.dbStorageValue, isLast = true)
-                    }
-                }
-            }
-
-            // Data Sources & Licenses (Roadmap Mandatory Attribution)
+            // Collapsible Data Sources & Licenses
             item(key = "licenses") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -425,92 +362,117 @@ fun AboutScreen(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Text(
-                            text = strings.licensesTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = strings.licensesSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        LICENSE_SOURCES.forEachIndexed { idx, source ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { uriHandler.openUri(source.url) }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp)
-                                    .testTag("license_source_$idx"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = source.name,
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                        contentDescription = strings.licenseOpenLink,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    Text(
-                                        text = source.license,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { showLicenses = !showLicenses }
+                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                                .testTag("licenses_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = source.role,
+                                    text = strings.licensesTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = strings.licensesSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (idx < LICENSE_SOURCES.lastIndex) {
+                            Icon(
+                                imageVector = if (showLicenses) {
+                                    Icons.Rounded.ExpandLess
+                                } else {
+                                    Icons.Rounded.ExpandMore
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showLicenses) {
+                            Column(
+                                modifier = Modifier.padding(
+                                    start = 18.dp,
+                                    end = 18.dp,
+                                    bottom = 14.dp,
+                                ),
+                            ) {
                                 HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LICENSE_SOURCES.forEachIndexed { idx, source ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { uriHandler.openUri(source.url) }
+                                            .padding(vertical = 10.dp, horizontal = 4.dp)
+                                            .testTag("license_source_$idx"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = source.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                contentDescription = strings.licenseOpenLink,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "${source.license} · ${source.role}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (idx < LICENSE_SOURCES.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Architecture & Zero-Bloat Notes
-            item(key = "notes") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InfoNoteCard(
-                        icon = Icons.Rounded.Layers,
-                        title = strings.architectureNoteTitle,
-                        body = strings.architectureNoteBody,
-                    )
-                    InfoNoteCard(
-                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                        title = strings.ttsNoticeTitle,
-                        body = strings.ttsNoticeBody,
-                    )
-                }
+            // Minimal version footer
+            item(key = "footer") {
+                val versionLabel = stats?.seedVersion?.takeIf { it.isNotBlank() }
+                Text(
+                    text = if (versionLabel != null) {
+                        "${strings.appName} · v$versionLabel"
+                    } else {
+                        strings.appName
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 8.dp),
+                )
             }
         }
     }
@@ -923,77 +885,5 @@ private fun PackMetricColumn(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
-    }
-}
-
-@Composable
-private fun StatRow(
-    label: String,
-    value: String,
-    isLast: Boolean = false,
-) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        if (!isLast) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-        }
-    }
-}
-
-@Composable
-private fun InfoNoteCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    body: String,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(20.dp),
-            )
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }

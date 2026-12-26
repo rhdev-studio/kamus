@@ -94,5 +94,7 @@ fun idSense(
     vararg examples: Pair<String, String>,
 ) = PackedSensesCodec.SenseData(def, enTrans, examples.toList())
 
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 fun norm(word: String): String =
-    word.trim().lowercase().replace(Regex("\\s+"), " ")
+    word.trim().lowercase().replace(WHITESPACE_REGEX, " ")

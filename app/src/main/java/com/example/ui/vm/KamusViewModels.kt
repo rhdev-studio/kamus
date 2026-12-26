@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
@@ -81,10 +82,10 @@ class SearchViewModel(
     private val searchResultsFlow = combine(
         debouncedQueryFlow,
         dictRepo.packVersionTick,
-    ) { q, _ -> q }
-        .flatMapLatest { q ->
+    ) { q, tick -> q.trim() to tick }
+        .distinctUntilChanged()
+        .flatMapLatest { (trimmed, _) ->
             flow {
-                val trimmed = q.trim()
                 if (trimmed.isEmpty()) {
                     emit(false to SearchResponse("", emptyList(), emptyList(), emptyList()))
                 } else {

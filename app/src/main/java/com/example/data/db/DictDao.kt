@@ -23,10 +23,13 @@ interface DictDao {
     )
     suspend fun findExact(exactNorm: String): List<EntryIndexEntity>
 
+    @Query("SELECT * FROM entries_index")
+    suspend fun getAllIndexEntries(): List<EntryIndexEntity>
+
     @Query(
         """
         SELECT * FROM entries_index
-        WHERE norm_word LIKE :prefixPattern
+        WHERE norm_word >= :rangeStart AND norm_word < :rangeEnd
           AND (:langFilter = -1 OR lang = :langFilter)
         ORDER BY CASE WHEN norm_word = :exactNorm THEN 0 ELSE 1 END,
                  LENGTH(norm_word) ASC,
@@ -35,7 +38,8 @@ interface DictDao {
         """,
     )
     suspend fun searchPrefix(
-        prefixPattern: String,
+        rangeStart: String,
+        rangeEnd: String,
         exactNorm: String,
         langFilter: Int,
         limit: Int = 40,
@@ -60,14 +64,15 @@ interface DictDao {
     @Query(
         """
         SELECT * FROM entries_index
-        WHERE norm_word LIKE :firstLetterPattern
+        WHERE norm_word >= :rangeStart AND norm_word < :rangeEnd
           AND (:langFilter = -1 OR lang = :langFilter)
         ORDER BY freq_rank ASC
         LIMIT 500
         """,
     )
     suspend fun getTypoCandidates(
-        firstLetterPattern: String,
+        rangeStart: String,
+        rangeEnd: String,
         langFilter: Int,
     ): List<EntryIndexEntity>
 
@@ -77,14 +82,15 @@ interface DictDao {
     @Query(
         """
         SELECT * FROM inflection_map
-        WHERE surface_norm LIKE :prefixPattern
+        WHERE surface_norm >= :rangeStart AND surface_norm < :rangeEnd
         ORDER BY CASE WHEN surface_norm = :exactNorm THEN 0 ELSE 1 END,
                  LENGTH(surface_norm) ASC
         LIMIT 3
         """,
     )
     suspend fun findInflectionPrefix(
-        prefixPattern: String,
+        rangeStart: String,
+        rangeEnd: String,
         exactNorm: String,
     ): List<InflectionMapEntity>
 

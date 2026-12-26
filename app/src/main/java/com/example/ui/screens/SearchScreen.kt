@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -127,6 +128,7 @@ fun SearchScreen(
         state.response.redirects.isEmpty() &&
         state.response.results.isEmpty()
 
+    val recentItems = remember(recentHistory) { recentHistory.take(8) }
     // Slightly soft darker circle behind the top-left menu (and balanced top-right theme button)
     val topButtonBg = if (isDark) Color(0xFF2B313E) else Color(0xFFDFE2EE)
 
@@ -321,18 +323,25 @@ fun SearchScreen(
                                         }
                                     }
                                 }
-                                items(
-                                    items = recentHistory.take(8),
-                                    key = { "recent_${it.entryId}" },
-                                ) { item ->
-                                    CleanRecentRow(
-                                        item = item,
-                                        onClick = { onOpenRecent(item.entryId, item.headword, item.lang) },
-                                        modifier = Modifier.animateItem(),
-                                    )
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    )
+                                itemsIndexed(
+                                    items = recentItems,
+                                    key = { _, it -> "recent_${it.entryId}" },
+                                ) { index, item ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem(),
+                                    ) {
+                                        CleanRecentRow(
+                                            item = item,
+                                            onClick = { onOpenRecent(item.entryId, item.headword, item.lang) },
+                                        )
+                                        if (index < recentItems.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -434,22 +443,29 @@ fun SearchScreen(
                             }
 
                             if (response.results.isNotEmpty()) {
-                                items(
+                                itemsIndexed(
                                     items = response.results,
-                                    key = { "res_${it.id}" },
-                                ) { entry: EntrySummary ->
-                                    EntryResultRow(
-                                        entry = entry,
-                                        onClick = { onOpenEntry(entry.id) },
-                                        flat = true,
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = tween(200, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
-                                        ),
-                                    )
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    )
+                                    key = { _, it -> "res_${it.id}" },
+                                ) { index, entry: EntrySummary ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem(
+                                                fadeInSpec = tween(200, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                            ),
+                                    ) {
+                                        EntryResultRow(
+                                            entry = entry,
+                                            onClick = { onOpenEntry(entry.id) },
+                                            flat = true,
+                                        )
+                                        if (index < response.results.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -493,22 +509,29 @@ fun SearchScreen(
                                         modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp),
                                     )
                                 }
-                                items(
+                                itemsIndexed(
                                     items = response.typoSuggestions,
-                                    key = { "typo_${it.id}" },
-                                ) { entry ->
-                                    EntryResultRow(
-                                        entry = entry,
-                                        onClick = { onOpenEntry(entry.id) },
-                                        flat = true,
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = tween(200, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
-                                        ),
-                                    )
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    )
+                                    key = { _, it -> "typo_${it.id}" },
+                                ) { index, entry ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem(
+                                                fadeInSpec = tween(200, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                            ),
+                                    ) {
+                                        EntryResultRow(
+                                            entry = entry,
+                                            onClick = { onOpenEntry(entry.id) },
+                                            flat = true,
+                                        )
+                                        if (index < response.typoSuggestions.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

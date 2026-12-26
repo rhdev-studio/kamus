@@ -1,5 +1,6 @@
 package com.example.data.repo
 
+import android.util.LruCache
 import com.example.data.db.DictDao
 import com.example.data.db.DictReadOnlyDatabase
 import com.example.data.db.EntryIndexEntity
@@ -28,9 +29,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.min
 
+private val FTS_NON_ALNUM_REGEX = Regex("[^a-zA-Z0-9]+")
+private const val SEARCH_CACHE_SIZE = 64
+
 class DictionaryRepository(private val starterDao: DictDao) {
     private val initMutex = Mutex()
     private val swapMutex = Mutex()
+    private val searchCacheLock = Any()
+    private val searchCache = LruCache<Pair<String, SearchFilter>, SearchResponse>(SEARCH_CACHE_SIZE)
 
     @Volatile
     private var initialized = false
@@ -59,7 +65,7 @@ class DictionaryRepository(private val starterDao: DictDao) {
             withContext(Dispatchers.IO) {
                 DictionarySeedData.populateIfEmpty(starterDao)
                 // Cache normalized spellings that exist in both ID and EN for starter seed homograph badges
-                val allSeed = starterDao.getTypoCandidates("%", -1)
+                val allSeed = starterDao.getAllIndexEntries()
                 starterHomographs = allSeed
                     .groupBy { it.normWord }
                     .filterValues { entries -> entries.map { it.lang }.toSet().size > 1 }
@@ -79,6 +85,7 @@ class DictionaryRepository(private val starterDao: DictDao) {
             val old = externalPack
             externalPack = newPack
             cachedPackMeta = meta
+            clearSearchCache()
             old?.close()
             _packVersionTick.value += 1
             meta
@@ -111,6 +118,7 @@ class DictionaryRepository(private val starterDao: DictDao) {
                 val meta = newPack.readMeta()
                 externalPack = newPack
                 cachedPackMeta = meta
+                clearSearchCache()
                 _packVersionTick.value += 1
                 meta
             }
@@ -124,11 +132,18 @@ class DictionaryRepository(private val starterDao: DictDao) {
             val old = externalPack
             externalPack = null
             cachedPackMeta = null
+            clearSearchCache()
             old?.close()
             if (targetFile.exists()) {
                 runCatching { targetFile.delete() }
             }
             _packVersionTick.value += 1
+        }
+    }
+
+    private fun clearSearchCache() {
+        synchronized(searchCacheLock) {
+            searchCache.evictAll()
         }
     }
 
@@ -170,14 +185,22 @@ class DictionaryRepository(private val starterDao: DictDao) {
                 )
             }
 
+            val cacheKey = q to filter
+            synchronized(searchCacheLock) {
+                searchCache.get(cacheKey)?.let { cached ->
+                    return@withContext if (cached.query == rawQuery) cached else cached.copy(query = rawQuery)
+                }
+            }
+
             val pack = externalPack
+            val qUpper = "$q\uffff"
 
             // Tier 0: Smart Inflection Redirect
             val exactInflection = pack?.findInflectionExact(q) ?: starterDao.findInflectionExact(q)
             val inflections = if (exactInflection != null) {
                 listOf(exactInflection)
             } else if (q.length >= 3) {
-                pack?.findInflectionPrefix("$q%", q) ?: starterDao.findInflectionPrefix("$q%", q)
+                pack?.findInflectionPrefix(q, qUpper, q) ?: starterDao.findInflectionPrefix(q, qUpper, q)
             } else {
                 emptyList()
             }
@@ -189,23 +212,13 @@ class DictionaryRepository(private val starterDao: DictDao) {
                 inf to root
             }
 
-            // Tier 1: Exact matches across both languages first
-            val exactRows = (pack?.findExact(q) ?: starterDao.findExact(q)).filter {
-                filter == SearchFilter.ALL || it.lang == filter.langCode
-            }
+            // Tier 1: Fast B-Tree index range prefix scan (exact matches are ordered first by SQL CASE)
+            val prefixRows = pack?.searchPrefix(q, qUpper, q, filter.langCode, 40)
+                ?: starterDao.searchPrefix(q, qUpper, q, filter.langCode, 40)
 
-            // Tier 1b: Fast indexed B-Tree prefix scan across both languages
-            val prefixRows = pack?.searchPrefix("$q%", q, filter.langCode, 40)
-                ?: starterDao.searchPrefix("$q%", q, filter.langCode, 40)
+            val combinedEntities = ArrayList<Pair<EntryIndexEntity, SearchTier>>(prefixRows.size + 10)
+            val seenIds = HashSet<Int>(prefixRows.size + 10)
 
-            val combinedEntities = ArrayList<Pair<EntryIndexEntity, SearchTier>>(exactRows.size + prefixRows.size + 10)
-            val seenIds = HashSet<Int>(exactRows.size + prefixRows.size + 10)
-
-            exactRows.forEach { entity ->
-                if (seenIds.add(entity.id)) {
-                    combinedEntities += entity to SearchTier.PREFIX
-                }
-            }
             prefixRows.forEach { entity ->
                 if (seenIds.add(entity.id)) {
                     combinedEntities += entity to SearchTier.PREFIX
@@ -230,9 +243,10 @@ class DictionaryRepository(private val starterDao: DictDao) {
 
             // Tier 3: Lightweight typo tolerance across both languages
             val rawTypos = if (combinedEntities.isEmpty() && rawRedirects.isEmpty() && q.length >= 2) {
-                val first = q.first()
-                val candidates = pack?.getTypoCandidates("$first%", filter.langCode)
-                    ?: starterDao.getTypoCandidates("$first%", filter.langCode)
+                val firstStart = q.first().toString()
+                val firstEnd = "$firstStart\uffff"
+                val candidates = pack?.getTypoCandidates(firstStart, firstEnd, filter.langCode)
+                    ?: starterDao.getTypoCandidates(firstStart, firstEnd, filter.langCode)
                 val maxDist = if (q.length <= 4) 1 else 2
                 candidates
                     .mapNotNull { candidate ->
@@ -258,7 +272,7 @@ class DictionaryRepository(private val starterDao: DictDao) {
                 starterHomographs
             }
 
-            SearchResponse(
+            val response = SearchResponse(
                 query = rawQuery,
                 redirects = rawRedirects.map { (inf, root) ->
                     InflectionRedirect(
@@ -273,6 +287,10 @@ class DictionaryRepository(private val starterDao: DictDao) {
                 },
                 typoSuggestions = rawTypos.map { it.toSummary(SearchTier.TYPO_SUGGESTION, homographs) },
             )
+            synchronized(searchCacheLock) {
+                searchCache.put(cacheKey, response)
+            }
+            response
         }
 
     /**
@@ -389,7 +407,7 @@ class DictionaryRepository(private val starterDao: DictDao) {
     }
 
     private fun sanitizeFtsQuery(query: String): String {
-        val tokens = query.split(Regex("[^a-zA-Z0-9]+"))
+        val tokens = query.split(FTS_NON_ALNUM_REGEX)
             .filter { it.length >= 2 }
         return if (tokens.isEmpty()) "" else tokens.joinToString(" ") { "$it*" }
     }

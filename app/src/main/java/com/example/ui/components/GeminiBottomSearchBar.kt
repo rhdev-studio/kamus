@@ -15,8 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -53,13 +51,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.i18n.LocalAppStrings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -94,6 +103,21 @@ fun GeminiBottomSearchBar(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+    var hasAutoFocused by rememberSaveable { mutableStateOf(false) }
+
+    // Open the soft keyboard immediately once the window is ready on first load
+    LaunchedEffect(windowInfo) {
+        if (!hasAutoFocused) {
+            snapshotFlow { windowInfo.isWindowFocused }.first { it }
+            hasAutoFocused = true
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
     // One-shot intro glow animation: plays smoothly ONLY when the screen first loads
     var hasPlayedIntroGlow by rememberSaveable { mutableStateOf(false) }
     val phaseAnim = remember { Animatable(0f) }
@@ -103,40 +127,38 @@ fun GeminiBottomSearchBar(
     LaunchedEffect(Unit) {
         if (!hasPlayedIntroGlow) {
             hasPlayedIntroGlow = true
+            // Let the first frame/launch transition settle so the opening bloom is clearly seen
+            delay(180)
             val driftJob = launch {
                 phaseAnim.animateTo(
                     targetValue = (2f * PI).toFloat(),
-                    animationSpec = tween(durationMillis = 3600, easing = LinearEasing),
+                    animationSpec = tween(durationMillis = 4200, easing = LinearEasing),
                 )
             }
             val breatheJob = launch {
                 breatheAnim.animateTo(
-                    targetValue = 1.12f,
-                    animationSpec = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                    targetValue = 1.15f,
+                    animationSpec = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
                 )
                 breatheAnim.animateTo(
                     targetValue = 0.94f,
-                    animationSpec = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 2100, easing = FastOutSlowInEasing),
                 )
             }
-            // Bloom in smoothly, linger briefly, then fade completely out
+            // Bloom in smoothly, linger gently, then fade completely out
             glowEnvelope.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing),
             )
-            delay(1300)
+            delay(1500)
             glowEnvelope.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             )
             driftJob.cancel()
             breatheJob.cancel()
         }
     }
-
-    val phase = phaseAnim.value
-    val breathe = breatheAnim.value
-    val glowIntensity = glowEnvelope.value
 
     val subtleBorderAlpha by animateFloatAsState(
         targetValue = when {
@@ -181,7 +203,7 @@ fun GeminiBottomSearchBar(
     val glowCyan = if (isDark) Color(0xFF22D3EE) else Color(0xFF38BDF8)
     val glowIndigo = if (isDark) Color(0xFF6366F1) else Color(0xFF818CF8)
 
-    val baseAlpha = if (isDark) 0.42f else 0.28f
+    val baseAlpha = if (isDark) 0.50f else 0.38f
 
     Box(
         modifier = modifier
@@ -196,6 +218,9 @@ fun GeminiBottomSearchBar(
                 .matchParentSize()
                 .padding(horizontal = 2.dp),
         ) {
+            val phase = phaseAnim.value
+            val breathe = breatheAnim.value
+            val glowIntensity = glowEnvelope.value
             val w = size.width
             val h = size.height
             val eff = baseAlpha * glowIntensity
@@ -262,21 +287,31 @@ fun GeminiBottomSearchBar(
             )
         }
 
-        // Clean Spacious Rounded Composer Card (matching reference screenshot)
+        val outlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.75f)
+        // Clean Spacious Rounded Composer Card (glow shimmer & tint drawn strictly in Draw phase)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 4.dp)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            primary.copy(alpha = subtleBorderAlpha),
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.75f),
+                .drawWithContent {
+                    drawContent()
+                    val strokePx = 1.dp.toPx()
+                    val half = strokePx / 2f
+                    val cornerPx = (cardTopRadius.toPx() - half).coerceAtLeast(0f)
+                    val glowIntensity = glowEnvelope.value
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                primary.copy(alpha = (subtleBorderAlpha + 0.34f * glowIntensity).coerceAtMost(0.75f)),
+                                outlineColor,
+                            ),
                         ),
-                    ),
-                    shape = RoundedCornerShape(cardTopRadius),
-                ),
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = strokePx),
+                    )
+                },
             shape = RoundedCornerShape(cardTopRadius),
             color = cardColor,
             shadowElevation = if (isDark) 8.dp else 4.dp,
@@ -284,14 +319,19 @@ fun GeminiBottomSearchBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                primary.copy(alpha = 0.045f * glowIntensity),
-                                Color.Transparent,
-                            ),
-                        ),
-                    )
+                    .drawBehind {
+                        val glowIntensity = glowEnvelope.value
+                        if (glowIntensity > 0.004f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        primary.copy(alpha = 0.045f * glowIntensity),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
                     .padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 10.dp),
             ) {
                 // Top Row: Clean spacious text input with larger placeholder/input font
@@ -330,6 +370,7 @@ fun GeminiBottomSearchBar(
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(focusRequester)
                             .testTag("search_input"),
                     )
                 }
@@ -427,27 +468,26 @@ fun AmbientLogoGlow(
     LaunchedEffect(Unit) {
         if (!hasPlayedLogoGlow) {
             hasPlayedLogoGlow = true
+            delay(180)
             val expandJob = launch {
                 pulseAnim.animateTo(
-                    targetValue = 1.14f,
-                    animationSpec = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+                    targetValue = 1.16f,
+                    animationSpec = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
                 )
             }
             alphaAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing),
             )
-            delay(900)
+            delay(1300)
             alphaAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
             )
             expandJob.cancel()
         }
     }
 
-    val pulse = pulseAnim.value
-    val glowAlpha = alphaAnim.value
     val blue = if (isDark) Color(0xFF3B82F6) else Color(0xFF60A5FA)
     val cyan = if (isDark) Color(0xFF38BDF8) else Color(0xFF93C5FD)
 
@@ -456,14 +496,16 @@ fun AmbientLogoGlow(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val glowAlpha = alphaAnim.value
             if (glowAlpha <= 0.004f) return@Canvas
+            val pulse = pulseAnim.value
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseR = size.minDimension * 0.48f * pulse
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        blue.copy(alpha = (if (isDark) 0.34f else 0.24f) * glowAlpha),
-                        cyan.copy(alpha = (if (isDark) 0.14f else 0.10f) * glowAlpha),
+                        blue.copy(alpha = (if (isDark) 0.40f else 0.30f) * glowAlpha),
+                        cyan.copy(alpha = (if (isDark) 0.18f else 0.13f) * glowAlpha),
                         Color.Transparent,
                     ),
                     center = center,

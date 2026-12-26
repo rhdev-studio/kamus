@@ -80,22 +80,23 @@ class ExternalPackDatabase private constructor(
     ).firstOrNull()
 
     fun searchPrefix(
-        prefixPattern: String,
+        rangeStart: String,
+        rangeEnd: String,
         exactNorm: String,
         langFilter: Int,
         limit: Int = 40,
     ): List<EntryIndexEntity> {
         val args = if (langFilter == -1) {
-            arrayOf(prefixPattern, exactNorm, limit.toString())
+            arrayOf(rangeStart, rangeEnd, exactNorm, limit.toString())
         } else {
-            arrayOf(prefixPattern, langFilter.toString(), exactNorm, limit.toString())
+            arrayOf(rangeStart, rangeEnd, langFilter.toString(), exactNorm, limit.toString())
         }
         val langClause = if (langFilter == -1) "" else "AND lang = ?"
         return queryIndex(
             sql = """
                 SELECT id, norm_word, headword, lang, pos, short_gloss, freq_rank
                 FROM entries_index
-                WHERE norm_word LIKE ? $langClause
+                WHERE norm_word >= ? AND norm_word < ? $langClause
                 ORDER BY CASE WHEN norm_word = ? THEN 0 ELSE 1 END,
                          LENGTH(norm_word) ASC,
                          freq_rank ASC
@@ -132,18 +133,22 @@ class ExternalPackDatabase private constructor(
         }.getOrDefault(emptyList())
     }
 
-    fun getTypoCandidates(firstLetterPattern: String, langFilter: Int): List<EntryIndexEntity> {
+    fun getTypoCandidates(
+        rangeStart: String,
+        rangeEnd: String,
+        langFilter: Int,
+    ): List<EntryIndexEntity> {
         val args = if (langFilter == -1) {
-            arrayOf(firstLetterPattern)
+            arrayOf(rangeStart, rangeEnd)
         } else {
-            arrayOf(firstLetterPattern, langFilter.toString())
+            arrayOf(rangeStart, rangeEnd, langFilter.toString())
         }
         val langClause = if (langFilter == -1) "" else "AND lang = ?"
         return queryIndex(
             sql = """
                 SELECT id, norm_word, headword, lang, pos, short_gloss, freq_rank
                 FROM entries_index
-                WHERE norm_word LIKE ? $langClause
+                WHERE norm_word >= ? AND norm_word < ? $langClause
                 ORDER BY freq_rank ASC
                 LIMIT 500
             """.trimIndent(),
@@ -157,18 +162,22 @@ class ExternalPackDatabase private constructor(
             arrayOf(surfaceNorm),
         ).use { c -> if (c.moveToFirst()) c.toInflection() else null }
 
-    fun findInflectionPrefix(prefixPattern: String, exactNorm: String): List<InflectionMapEntity> {
+    fun findInflectionPrefix(
+        rangeStart: String,
+        rangeEnd: String,
+        exactNorm: String,
+    ): List<InflectionMapEntity> {
         val out = ArrayList<InflectionMapEntity>(3)
         db.rawQuery(
             """
             SELECT surface_norm, root_entry_id, form_tag, display_note
             FROM inflection_map
-            WHERE surface_norm LIKE ?
+            WHERE surface_norm >= ? AND surface_norm < ?
             ORDER BY CASE WHEN surface_norm = ? THEN 0 ELSE 1 END,
                      LENGTH(surface_norm) ASC
             LIMIT 3
             """.trimIndent(),
-            arrayOf(prefixPattern, exactNorm),
+            arrayOf(rangeStart, rangeEnd, exactNorm),
         ).use { c ->
             while (c.moveToNext()) out += c.toInflection()
         }
