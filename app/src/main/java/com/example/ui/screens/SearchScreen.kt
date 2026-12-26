@@ -3,15 +3,15 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -65,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +94,13 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.IpaFontFamily
 import com.example.ui.vm.SearchViewModel
 import kotlinx.coroutines.delay
+
+private enum class SearchCanvasState {
+    IDLE,
+    SEARCHING,
+    RESULTS,
+    NOT_FOUND,
+}
 
 @Composable
 fun SearchScreen(
@@ -183,122 +192,168 @@ fun SearchScreen(
                 }
             }
 
-            // Spacious Main Canvas sitting cleanly above the glowing bottom composer
+            val response = state.response
+            val hasAny = response.redirects.isNotEmpty() ||
+                response.results.isNotEmpty() ||
+                response.typoSuggestions.isNotEmpty() ||
+                (isNotFound && translationState !is TranslationUiState.Idle)
+
+            val canvasState = when {
+                state.query.isBlank() -> SearchCanvasState.IDLE
+                hasAny -> SearchCanvasState.RESULTS
+                state.isSearching -> SearchCanvasState.SEARCHING
+                else -> SearchCanvasState.NOT_FOUND
+            }
+
+            val resultsAlpha by animateFloatAsState(
+                targetValue = if (state.isSearching && hasAny) 0.35f else 1f,
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                label = "search_results_fade",
+            )
+
+            // Spacious Main Canvas with smooth fade-in / fade-out transitions between search states
             AnimatedContent(
-                targetState = state.query.isBlank(),
+                targetState = canvasState,
                 transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically(
-                        spring(stiffness = Spring.StiffnessMediumLow),
-                    ) { it / 16 })
+                    fadeIn(tween(durationMillis = 240, easing = FastOutSlowInEasing))
                         .togetherWith(
-                            fadeOut(tween(130)) + slideOutVertically(tween(130)) { it / 22 },
+                            fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)),
                         )
                 },
                 label = "search_canvas_transition",
                 modifier = Modifier.weight(1f),
-            ) { isEmptyQuery ->
-                if (isEmptyQuery) {
-                    if (recentHistory.isEmpty()) {
-                        // Exact reference aesthetic: serene centered glowing emblem + headline
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+            ) { currentCanvas ->
+                when (currentCanvas) {
+                    SearchCanvasState.IDLE -> {
+                        if (recentHistory.isEmpty()) {
+                            // Exact reference aesthetic: serene centered emblem + headline
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 32.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                AmbientLogoGlow(
-                                    modifier = Modifier.size(216.dp),
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                 ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_kamus_hero),
-                                        contentDescription = strings.appName,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(96.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = strings.searchSubtitle,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    } else {
-                        // Subtle glowing emblem header + ultra-clean Recent Lookups (word + translation only)
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("recent_lookups_list"),
-                            contentPadding = PaddingValues(
-                                start = 20.dp,
-                                end = 20.dp,
-                                top = 8.dp,
-                                bottom = 10.dp,
-                            ),
-                            verticalArrangement = Arrangement.Bottom,
-                        ) {
-                            item(key = "ambient_emblem") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        AmbientLogoGlow(modifier = Modifier.size(160.dp)) {
-                                            Image(
-                                                painter = painterResource(R.drawable.ic_kamus_hero),
-                                                contentDescription = strings.appName,
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.size(75.dp),
-                                            )
-                                        }
-                                        Text(
-                                            text = strings.appName,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                                    AmbientLogoGlow(
+                                        modifier = Modifier.size(216.dp),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_kamus_hero),
+                                            contentDescription = strings.appName,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(96.dp),
                                         )
                                     }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = strings.searchSubtitle,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        textAlign = TextAlign.Center,
+                                    )
                                 }
                             }
-                            item(key = "recent_label") {
-                                Text(
-                                    text = strings.searchRecentTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 6.dp, start = 4.dp),
-                                )
-                            }
-                            items(
-                                items = recentHistory.take(8),
-                                key = { "recent_${it.entryId}" },
-                            ) { item ->
-                                CleanRecentRow(
-                                    item = item,
-                                    onClick = { onOpenRecent(item.entryId, item.headword, item.lang) },
-                                    modifier = Modifier.animateItem(),
-                                )
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                )
+                        } else {
+                            // Emblem header + ultra-clean Recent Lookups (word + translation only)
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("recent_lookups_list"),
+                                contentPadding = PaddingValues(
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                    top = 8.dp,
+                                    bottom = 10.dp,
+                                ),
+                                verticalArrangement = Arrangement.Bottom,
+                            ) {
+                                item(key = "ambient_emblem") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 24.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            AmbientLogoGlow(modifier = Modifier.size(160.dp)) {
+                                                Image(
+                                                    painter = painterResource(R.drawable.ic_kamus_hero),
+                                                    contentDescription = strings.appName,
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier.size(75.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = strings.appName,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                                            )
+                                        }
+                                    }
+                                }
+                                item(key = "recent_label") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = strings.searchRecentTitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(
+                                            onClick = viewModel::clearRecentHistory,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("clear_recent_lookups_button"),
+                                        ) {
+                                            Text(
+                                                text = strings.historyClearConfirm,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                                items(
+                                    items = recentHistory.take(8),
+                                    key = { "recent_${it.entryId}" },
+                                ) { item ->
+                                    CleanRecentRow(
+                                        item = item,
+                                        onClick = { onOpenRecent(item.entryId, item.headword, item.lang) },
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                }
                             }
                         }
                     }
-                } else {
-                    val response = state.response
-                    val hasAny = response.redirects.isNotEmpty() ||
-                        response.results.isNotEmpty() ||
-                        response.typoSuggestions.isNotEmpty()
 
-                    if (!state.isSearching && !hasAny && response.query.isNotBlank() &&
-                        translationState is TranslationUiState.Idle
-                    ) {
+                    SearchCanvasState.SEARCHING -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("search_loading_indicator"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                            )
+                        }
+                    }
+
+                    SearchCanvasState.NOT_FOUND -> {
                         EmptyStateBlock(
                             icon = Icons.Rounded.SearchOff,
                             title = strings.searchNoResultsTitle,
@@ -323,18 +378,21 @@ fun SearchScreen(
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
+                    }
+
+                    SearchCanvasState.RESULTS -> {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer { alpha = resultsAlpha }
                                 .testTag("search_results_list"),
                             contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
+                                start = 20.dp,
+                                end = 20.dp,
                                 top = 8.dp,
                                 bottom = 10.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             if (isNotFound && translationState !is TranslationUiState.Idle) {
                                 item(key = "online_translation_panel") {
@@ -347,7 +405,12 @@ fun SearchScreen(
                                         onRetry = {
                                             viewModel.translateCurrentQuery(strings.translateOnlineTimeout)
                                         },
-                                        modifier = Modifier.animateItem(),
+                                        modifier = Modifier
+                                            .padding(bottom = 10.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(220, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(150, easing = FastOutSlowInEasing),
+                                            ),
                                     )
                                 }
                             }
@@ -360,7 +423,12 @@ fun SearchScreen(
                                     InflectionRedirectCard(
                                         redirect = redirect,
                                         onClick = { onOpenEntry(redirect.rootEntry.id) },
-                                        modifier = Modifier.animateItem(),
+                                        modifier = Modifier
+                                            .padding(bottom = 8.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(200, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                            ),
                                     )
                                 }
                             }
@@ -373,7 +441,14 @@ fun SearchScreen(
                                     EntryResultRow(
                                         entry = entry,
                                         onClick = { onOpenEntry(entry.id) },
-                                        modifier = Modifier.animateItem(),
+                                        flat = true,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(200, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                        ),
+                                    )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                     )
                                 }
                             }
@@ -384,7 +459,9 @@ fun SearchScreen(
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
                                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp),
                                         ) {
                                             Row(
                                                 modifier = Modifier
@@ -413,7 +490,7 @@ fun SearchScreen(
                                         text = strings.searchTypoSuggestions,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp),
                                     )
                                 }
                                 items(
@@ -423,7 +500,14 @@ fun SearchScreen(
                                     EntryResultRow(
                                         entry = entry,
                                         onClick = { onOpenEntry(entry.id) },
-                                        modifier = Modifier.animateItem(),
+                                        flat = true,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(200, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(140, easing = FastOutSlowInEasing),
+                                        ),
+                                    )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                     )
                                 }
                             }

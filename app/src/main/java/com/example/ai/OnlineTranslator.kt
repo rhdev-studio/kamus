@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -21,8 +22,9 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "OnlineTranslator"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
+private const val CACHE_MAX_ENTRIES = 128
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -59,35 +61,39 @@ sealed interface TranslationUiState {
 }
 
 /**
- * Bidirectional online translator restricted strictly to English <-> Bahasa Indonesia,
- * backed by Firebase AI Logic with automatic language detection and split-timeout failover.
+ * Fast bidirectional online translator restricted strictly to English <-> Bahasa Indonesia,
+ * backed by Firebase AI Logic (`gemini-3.5-flash-lite` primary with MINIMAL thinking and
+ * `gemini-4-hydrogen` LOW-thinking fallback) plus an in-memory LRU cache for instant repeats.
  */
 class OnlineTranslator {
+
+    private val cacheLock = Any()
+    private val resultCache = LruCache<String, TranslationUiState>(CACHE_MAX_ENTRIES)
 
     private val translationSchema = Schema.obj(
         properties = mapOf(
             "detectedLanguage" to Schema.enumeration(
                 values = listOf("EN", "ID", "OTHER"),
-                description = "Detected source language of the input text: EN for English, ID for Bahasa Indonesia, or OTHER if neither.",
+                description = "Source language: EN, ID, or OTHER.",
             ),
             "targetLanguage" to Schema.enumeration(
                 values = listOf("ID", "EN"),
-                description = "Target language: ID when source is EN, EN when source is ID. Default to EN if OTHER.",
+                description = "ID if source EN, EN if source ID.",
             ),
             "translation" to Schema.string(
-                description = "Concise, accurate translation in the target language. Empty string if detectedLanguage is OTHER.",
+                description = "Concise translation; empty if OTHER.",
             ),
             "pronunciation" to Schema.string(
-                description = "Optional IPA pronunciation guide for the translated word or short phrase.",
+                description = "Short IPA for target.",
             ),
             "exampleSource" to Schema.string(
-                description = "One natural short example sentence using the input word or phrase in the source language.",
+                description = "One short example sentence in source language.",
             ),
             "exampleTranslation" to Schema.string(
-                description = "Accurate translation of exampleSource into the target language.",
+                description = "Translation of exampleSource.",
             ),
             "note" to Schema.string(
-                description = "Brief usage nuance, part of speech, or register note (e.g. formal/informal).",
+                description = "Short POS or register note.",
             ),
         ),
         optionalProperties = listOf("pronunciation", "exampleSource", "exampleTranslation", "note"),
@@ -95,13 +101,9 @@ class OnlineTranslator {
 
     private val systemInstructionContent = content {
         text(
-            "You are a precise bilingual dictionary translator supporting ONLY English (EN) and Bahasa Indonesia (ID). " +
-                "Automatically detect whether the user's input is English or Bahasa Indonesia. " +
-                "If it is English, set detectedLanguage to EN, targetLanguage to ID, and translate into natural Bahasa Indonesia. " +
-                "If it is Bahasa Indonesia, set detectedLanguage to ID, targetLanguage to EN, and translate into natural English. " +
-                "If the input is clearly in another language (neither English nor Bahasa Indonesia) or meaningless gibberish, " +
-                "set detectedLanguage to OTHER and leave translation empty. " +
-                "Keep translations concise and dictionary-grade, and include one short natural example pair when helpful.",
+            "Bilingual EN<->ID dictionary translator only. Detect source language: " +
+                "EN->ID, ID->EN, or OTHER (empty translation). Be concise and dictionary-grade " +
+                "with one short natural example pair.",
         )
     }
 
@@ -114,19 +116,20 @@ class OnlineTranslator {
         }
     }
 
+    // Ultra-fast primary for latency-sensitive single-word/phrase dictionary lookups
     private val primaryModel by lazy {
-        // gemini-4-hydrogen requires ThinkingLevel.LOW or higher (MINIMAL throws HTTP 400).
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemInstructionContent,
         )
     }
 
+    // Resilient fallback (gemini-4-hydrogen requires LOW or higher; MINIMAL throws HTTP 400)
     private val fallbackModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildConfig(ThinkingLevel.LOW),
             systemInstruction = systemInstructionContent,
         )
     }
@@ -166,17 +169,21 @@ class OnlineTranslator {
     }
 
     /**
-     * Auto-detects EN/ID and translates online. Caller should handle
+     * Auto-detects EN/ID and translates online with in-memory caching. Caller should handle
      * [TimeoutCancellationException], [CancellationException], and general [Exception].
      */
     suspend fun translate(query: String): TranslationUiState {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return TranslationUiState.Idle
 
-        val prompt = "Auto-detect whether this word or phrase is English or Bahasa Indonesia and translate it:\n$trimmed"
+        val cacheKey = trimmed.lowercase()
+        synchronized(cacheLock) {
+            resultCache.get(cacheKey)?.let { return it }
+        }
+
         val jsonString = runWithFallback { model ->
             val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
+            model.generateContentStream(trimmed).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -192,7 +199,9 @@ class OnlineTranslator {
         val json = JSONObject(jsonString)
         val detected = json.optString("detectedLanguage", "OTHER").uppercase()
         if (detected != "EN" && detected != "ID") {
-            return TranslationUiState.UnsupportedLanguage(trimmed)
+            val unsupported = TranslationUiState.UnsupportedLanguage(trimmed)
+            synchronized(cacheLock) { resultCache.put(cacheKey, unsupported) }
+            return unsupported
         }
 
         val target = if (detected == "EN") "ID" else "EN"
@@ -201,7 +210,7 @@ class OnlineTranslator {
             return TranslationUiState.Error("Could not produce a translation for \"$trimmed\".")
         }
 
-        return TranslationUiState.Success(
+        val success = TranslationUiState.Success(
             OnlineTranslationResult(
                 query = trimmed,
                 detectedLanguage = detected,
@@ -213,5 +222,7 @@ class OnlineTranslator {
                 note = json.optString("note").trim(),
             ),
         )
+        synchronized(cacheLock) { resultCache.put(cacheKey, success) }
+        return success
     }
 }

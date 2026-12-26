@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.EntrySummary
 import com.example.data.model.InflectionRedirect
 import com.example.data.model.SearchTier
@@ -209,24 +210,19 @@ fun EntryResultRow(
     entry: EntrySummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    flat: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("entry_row_${entry.id}")
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .defaultMinSize(minHeight = if (flat) 68.dp else 64.dp)
+                .padding(
+                    horizontal = if (flat) 4.dp else 16.dp,
+                    vertical = if (flat) 14.dp else 12.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -236,7 +232,15 @@ fun EntryResultRow(
                 ) {
                     Text(
                         text = entry.headword,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = if (flat) {
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -251,12 +255,19 @@ fun EntryResultRow(
                         SubtleTagPill(text = strings.searchTypoTag)
                     }
                 }
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(if (flat) 5.dp else 3.dp))
                 Text(
                     text = entry.shortGloss,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (flat) {
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 23.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (flat) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -267,10 +278,35 @@ fun EntryResultRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.size(22.dp),
                 )
             }
+        }
+    }
+
+    if (flat) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("entry_row_${entry.id}")
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick),
+        ) {
+            rowContent()
+        }
+    } else {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("entry_row_${entry.id}")
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick),
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            rowContent()
         }
     }
 }

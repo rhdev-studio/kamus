@@ -282,12 +282,14 @@ class ExternalPackDatabase private constructor(
     companion object {
         private val REQUIRED_TABLES = setOf("entries_index", "inflection_map", "entries_detail")
 
+        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
         /**
          * Opens and validates a candidate SQLite dictionary pack. Throws [IllegalArgumentException]
          * with a clear human-readable reason if invalid or corrupted.
          */
         fun openValidated(file: File): ExternalPackDatabase {
-            if (!file.exists() || file.length() < 4096L) {
+            if (!file.exists() || file.length() < 4096L || !hasSqliteHeader(file)) {
                 throw IllegalArgumentException("Selected file is not a valid SQLite dictionary pack.")
             }
             val db = SQLiteDatabase.openDatabase(
@@ -296,11 +298,11 @@ class ExternalPackDatabase private constructor(
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
             )
             return try {
-                val quickCheck = db.rawQuery("PRAGMA quick_check;", null).use { c ->
-                    if (c.moveToFirst()) c.getString(0) else "failed"
-                }
-                if (!quickCheck.equals("ok", ignoreCase = true)) {
-                    throw IllegalArgumentException("SQLite integrity check failed: $quickCheck")
+                val quickCheckIssues = runReadOnlyQuickCheck(db)
+                if (quickCheckIssues.isNotEmpty()) {
+                    throw IllegalArgumentException(
+                        "SQLite integrity check failed: ${quickCheckIssues.first()}",
+                    )
                 }
 
                 val tables = HashSet<String>()
@@ -319,14 +321,60 @@ class ExternalPackDatabase private constructor(
                     throw IllegalArgumentException("Pack database contains no dictionary entries.")
                 }
 
+                // Verify sibling core tables are readable (catches truncated pages cleanly)
+                db.rawQuery("SELECT COUNT(*) FROM entries_detail", null).use { it.moveToFirst() }
+                db.rawQuery("SELECT COUNT(*) FROM inflection_map", null).use { it.moveToFirst() }
+
                 val hasRegister = hasColumn(db, "entries_detail", "register_tags")
-                val hasFts = "entries_fts" in tables
+                val hasFts = "entries_fts" in tables && isFtsReadable(db)
                 ExternalPackDatabase(file, db, hasRegister, hasFts)
             } catch (e: Exception) {
                 runCatching { db.close() }
                 throw e
             }
         }
+
+        private fun hasSqliteHeader(file: File): Boolean = runCatching {
+            val header = ByteArray(SQLITE_MAGIC.size)
+            file.inputStream().use { input ->
+                var offset = 0
+                while (offset < header.size) {
+                    val read = input.read(header, offset, header.size - offset)
+                    if (read <= 0) return@runCatching false
+                    offset += read
+                }
+            }
+            header.contentEquals(SQLITE_MAGIC)
+        }.getOrDefault(false)
+
+        /**
+         * Newer Android SQLite builds invoke FTS4's `xIntegrity` handler during `PRAGMA quick_check`,
+         * which reports "unable to validate the inverted index for FTS4 table ... attempt to write a
+         * readonly database" when opened with OPEN_READONLY even on a completely valid file.
+         */
+        private fun runReadOnlyQuickCheck(db: SQLiteDatabase): List<String> {
+            val realIssues = ArrayList<String>()
+            db.rawQuery("PRAGMA quick_check;", null).use { c ->
+                while (c.moveToNext()) {
+                    val line = c.getString(0).orEmpty().trim()
+                    if (line.equals("ok", ignoreCase = true)) continue
+                    if (isBenignReadOnlyFtsCheckMessage(line)) continue
+                    if (line.isNotEmpty()) realIssues += line
+                }
+            }
+            return realIssues
+        }
+
+        private fun isBenignReadOnlyFtsCheckMessage(message: String): Boolean {
+            val lower = message.lowercase()
+            return lower.contains("unable to validate the inverted index for fts") &&
+                lower.contains("readonly")
+        }
+
+        private fun isFtsReadable(db: SQLiteDatabase): Boolean = runCatching {
+            db.rawQuery("SELECT rowid FROM entries_fts LIMIT 1", null).use { it.moveToFirst() }
+            true
+        }.getOrDefault(false)
 
         private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
             return runCatching {

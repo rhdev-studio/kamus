@@ -1,26 +1,19 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,7 +32,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,8 +47,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -70,14 +66,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.i18n.LocalAppStrings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * Gemini / AI Studio-inspired floating rounded bottom composer card with a
- * smooth diffused ambient blue glow blooming softly behind and beneath it
- * (not just a sharp animated outline).
+ * smooth diffused ambient blue glow that plays once when the screen first loads
+ * and then settles cleanly without continuous looping.
  */
 @Composable
 fun GeminiBottomSearchBar(
@@ -96,39 +94,49 @@ fun GeminiBottomSearchBar(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    // Smooth continuous phase driving softly drifting ambient radial glow orbs
-    val infiniteTransition = rememberInfiniteTransition(label = "ambient_glow_motion")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "glow_phase",
-    )
-    val breathe by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glow_breathe",
-    )
+    // One-shot intro glow animation: plays smoothly ONLY when the screen first loads
+    var hasPlayedIntroGlow by rememberSaveable { mutableStateOf(false) }
+    val phaseAnim = remember { Animatable(0f) }
+    val glowEnvelope = remember { Animatable(0f) }
+    val breatheAnim = remember { Animatable(0.92f) }
 
-    // Smoothly intensify glow when focused, typing, searching, or translating
-    val glowIntensity by animateFloatAsState(
-        targetValue = when {
-            isSearching || isTranslating -> 1.0f
-            showTranslateButton -> 0.90f
-            isFocused -> 0.86f
-            query.isNotEmpty() -> 0.65f
-            else -> 0.36f
-        },
-        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-        label = "glow_intensity",
-    )
+    LaunchedEffect(Unit) {
+        if (!hasPlayedIntroGlow) {
+            hasPlayedIntroGlow = true
+            val driftJob = launch {
+                phaseAnim.animateTo(
+                    targetValue = (2f * PI).toFloat(),
+                    animationSpec = tween(durationMillis = 3600, easing = LinearEasing),
+                )
+            }
+            val breatheJob = launch {
+                breatheAnim.animateTo(
+                    targetValue = 1.12f,
+                    animationSpec = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                )
+                breatheAnim.animateTo(
+                    targetValue = 0.94f,
+                    animationSpec = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                )
+            }
+            // Bloom in smoothly, linger briefly, then fade completely out
+            glowEnvelope.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            )
+            delay(1300)
+            glowEnvelope.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            )
+            driftJob.cancel()
+            breatheJob.cancel()
+        }
+    }
+
+    val phase = phaseAnim.value
+    val breathe = breatheAnim.value
+    val glowIntensity = glowEnvelope.value
 
     val subtleBorderAlpha by animateFloatAsState(
         targetValue = when {
@@ -191,6 +199,7 @@ fun GeminiBottomSearchBar(
             val w = size.width
             val h = size.height
             val eff = baseAlpha * glowIntensity
+            if (eff <= 0.004f) return@Canvas
 
             // Orb 1: Deep cobalt drifting smoothly left <-> center-right
             val c1 = Offset(
@@ -402,7 +411,8 @@ fun GeminiBottomSearchBar(
 }
 
 /**
- * Soft breathing radial glow behind the centered Kamus emblem on the idle home canvas.
+ * Soft radial glow behind the centered Kamus emblem that blooms once on screen
+ * first load and fades out smoothly without looping continuously.
  */
 @Composable
 fun AmbientLogoGlow(
@@ -410,16 +420,34 @@ fun AmbientLogoGlow(
     content: @Composable () -> Unit,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val infiniteTransition = rememberInfiniteTransition(label = "hero_logo_glow")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "logo_glow_pulse",
-    )
+    var hasPlayedLogoGlow by rememberSaveable { mutableStateOf(false) }
+    val pulseAnim = remember { Animatable(0.86f) }
+    val alphaAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        if (!hasPlayedLogoGlow) {
+            hasPlayedLogoGlow = true
+            val expandJob = launch {
+                pulseAnim.animateTo(
+                    targetValue = 1.14f,
+                    animationSpec = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+                )
+            }
+            alphaAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            )
+            delay(900)
+            alphaAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            )
+            expandJob.cancel()
+        }
+    }
+
+    val pulse = pulseAnim.value
+    val glowAlpha = alphaAnim.value
     val blue = if (isDark) Color(0xFF3B82F6) else Color(0xFF60A5FA)
     val cyan = if (isDark) Color(0xFF38BDF8) else Color(0xFF93C5FD)
 
@@ -428,13 +456,14 @@ fun AmbientLogoGlow(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (glowAlpha <= 0.004f) return@Canvas
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseR = size.minDimension * 0.48f * pulse
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        blue.copy(alpha = if (isDark) 0.34f else 0.24f),
-                        cyan.copy(alpha = if (isDark) 0.14f else 0.10f),
+                        blue.copy(alpha = (if (isDark) 0.34f else 0.24f) * glowAlpha),
+                        cyan.copy(alpha = (if (isDark) 0.14f else 0.10f) * glowAlpha),
                         Color.Transparent,
                     ),
                     center = center,

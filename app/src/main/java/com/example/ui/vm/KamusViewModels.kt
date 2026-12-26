@@ -53,7 +53,7 @@ private const val SEARCH_VM_TAG = "SearchViewModel"
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class SearchViewModel(
     private val dictRepo: DictionaryRepository,
-    userRepo: UserDataRepository,
+    private val userRepo: UserDataRepository,
     private val onlineTranslator: OnlineTranslator,
     private val ttsManager: OfflineTtsManager,
 ) : ViewModel() {
@@ -75,8 +75,11 @@ class SearchViewModel(
     ) { _, _ -> dictRepo.isFullPackInstalled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), dictRepo.isFullPackInstalled)
 
+    private val debouncedQueryFlow = _query
+        .debounce { q -> if (q.isBlank()) 0L else 260L }
+
     private val searchResultsFlow = combine(
-        _query.debounce(70),
+        debouncedQueryFlow,
         dictRepo.packVersionTick,
     ) { q, _ -> q }
         .flatMapLatest { q ->
@@ -98,8 +101,11 @@ class SearchViewModel(
         _isReady,
         searchResultsFlow,
     ) { q, ready, (loading, res) ->
+        val trimmed = q.trim()
+        val isPendingDebounce = trimmed.isNotEmpty() && trimmed != res.query
+        val effectiveLoading = loading || isPendingDebounce
         val detected = when {
-            q.isBlank() || loading -> null
+            trimmed.isEmpty() || effectiveLoading -> null
             else -> {
                 val directLangs = buildSet {
                     res.redirects.forEach { add(it.rootEntry.lang) }
@@ -118,7 +124,7 @@ class SearchViewModel(
         SearchUiState(
             query = q,
             isReady = ready,
-            isSearching = loading,
+            isSearching = effectiveLoading,
             response = res,
             detectedDirection = detected,
         )
@@ -185,6 +191,12 @@ class SearchViewModel(
         ttsManager.clearMissingNotice()
     }
 
+    fun clearRecentHistory() {
+        viewModelScope.launch {
+            userRepo.clearAllHistory()
+        }
+    }
+
     private fun cancelTranslation() {
         translationJob?.cancel()
         translationJob = null
@@ -222,6 +234,7 @@ class WordDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val ttsState: StateFlow<TtsState> = ttsManager.state
+    val activeTtsIsEnglish: StateFlow<Boolean?> = ttsManager.activeIsEnglish
 
     init {
         viewModelScope.launch {
@@ -249,10 +262,24 @@ class WordDetailViewModel(
 
     fun speakHeadword() {
         val current = (_uiState.value as? DetailUiState.Success)?.detail ?: return
-        if (ttsState.value == TtsState.SPEAKING) {
+        speakLanguage(current.summary.isEnglish)
+    }
+
+    fun speakLanguage(isEnglish: Boolean) {
+        val current = (_uiState.value as? DetailUiState.Success)?.detail ?: return
+        val text = if (current.summary.isEnglish == isEnglish) {
+            current.summary.headword
+        } else {
+            current.summary.shortGloss.ifBlank {
+                current.senses.firstOrNull()?.translation.orEmpty()
+            }
+        }.trim()
+        if (text.isEmpty()) return
+
+        if (ttsState.value == TtsState.SPEAKING && activeTtsIsEnglish.value == isEnglish) {
             ttsManager.stop()
         } else {
-            ttsManager.speak(current.summary.headword, current.summary.isEnglish)
+            ttsManager.speak(text, isEnglish = isEnglish)
         }
     }
 
@@ -325,6 +352,8 @@ class SettingsViewModel(
 
     val packState: StateFlow<PackInstallState> = packManager.state
 
+    val defaultPack = DictionaryPackManager.DEFAULT_PACK
+
     private val _stats = MutableStateFlow<DbStats?>(null)
     val stats: StateFlow<DbStats?> = _stats.asStateFlow()
 
@@ -354,6 +383,16 @@ class SettingsViewModel(
     fun saveManifestUrl(url: String) {
         viewModelScope.launch {
             prefsStore.setPackManifestUrl(url)
+        }
+    }
+
+    fun downloadDefaultPack(onInstalled: () -> Unit) {
+        packJob?.cancel()
+        packJob = viewModelScope.launch {
+            packManager.downloadDefaultPack(defaultPack)
+            if (packManager.state.value is PackInstallState.Installed) {
+                onInstalled()
+            }
         }
     }
 

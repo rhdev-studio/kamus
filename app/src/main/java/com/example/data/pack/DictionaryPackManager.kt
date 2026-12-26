@@ -29,6 +29,18 @@ private const val CONNECT_TIMEOUT_MS = 15_000
 private const val READ_TIMEOUT_MS = 30_000
 private const val BUFFER_BYTES = 64 * 1024
 
+data class PackDescriptor(
+    val packVersion: String,
+    val schemaVersion: Int,
+    val entryCount: Int,
+    val inflectionCount: Int,
+    val compressedBytes: Long,
+    val uncompressedBytes: Long,
+    val sha256: String,
+    val downloadUrl: String,
+    val sourceSummary: String,
+)
+
 sealed interface PackInstallState {
     data object Starter : PackInstallState
     data class Installed(val meta: PackMeta) : PackInstallState
@@ -40,7 +52,7 @@ sealed interface PackInstallState {
 }
 
 /**
- * Manages optional downloadable or locally imported 100k+ offline SQLite packs.
+ * Manages optional downloadable or locally imported 90k+ offline SQLite packs.
  * Stores packs exclusively in app-private noBackupFilesDir (zero storage permissions,
  * excluded from cloud backup), verifies SHA-256 + SQLite integrity, and atomically
  * swaps into DictionaryRepository without touching user bookmarks or history.
@@ -94,6 +106,39 @@ class DictionaryPackManager(
     }
 
     /**
+     * Downloads the built-in default Kamus offline pack directly from the configured
+     * GitHub Release HTTPS asset without requiring manual URL entry.
+     */
+    suspend fun downloadDefaultPack(pack: PackDescriptor = DEFAULT_PACK) {
+        val downloadTmp = File(packDir, "download.tmp")
+        val unpackedTmp = File(packDir, "unpacked.tmp")
+        withContext(Dispatchers.IO) {
+            try {
+                if (!pack.downloadUrl.startsWith("https://", ignoreCase = true)) {
+                    throw IllegalArgumentException("Pack downloadUrl must use https://")
+                }
+                downloadVerifyAndInstall(
+                    downloadUrl = pack.downloadUrl,
+                    expectedSha = pack.sha256.trim().lowercase(),
+                    expectedTotal = pack.compressedBytes,
+                    downloadTmp = downloadTmp,
+                    unpackedTmp = unpackedTmp,
+                )
+            } catch (e: CancellationException) {
+                cleanupTemp(downloadTmp, unpackedTmp)
+                refreshInstalledState()
+                throw e
+            } catch (e: Exception) {
+                cleanupTemp(downloadTmp, unpackedTmp)
+                Log.e(TAG, "Default pack download failed", e)
+                _state.value = PackInstallState.Error(
+                    e.localizedMessage ?: "Failed to download offline dictionary pack.",
+                )
+            }
+        }
+    }
+
+    /**
      * Downloads a remote `manifest.json`, streams `downloadUrl` (.db.gz or .db), verifies
      * SHA-256 digest, unpacks using Android's built-in GZIPInputStream (0 KB APK bloat),
      * validates SQLite schema & integrity, and atomically activates the pack.
@@ -120,17 +165,13 @@ class DictionaryPackManager(
                 val expectedSha = manifest.optString("sha256").trim().lowercase()
                 val expectedTotal = manifest.optLong("compressedBytes", -1L)
 
-                downloadToFile(downloadUrl, downloadTmp, expectedTotal)
-
-                _state.value = PackInstallState.Verifying
-                if (expectedSha.isNotEmpty()) {
-                    val actualSha = sha256(downloadTmp)
-                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                        throw IllegalArgumentException("SHA-256 mismatch. Download may be corrupted or tampered.")
-                    }
-                }
-
-                prepareAndInstall(downloadTmp, unpackedTmp)
+                downloadVerifyAndInstall(
+                    downloadUrl = downloadUrl,
+                    expectedSha = expectedSha,
+                    expectedTotal = expectedTotal,
+                    downloadTmp = downloadTmp,
+                    unpackedTmp = unpackedTmp,
+                )
             } catch (e: CancellationException) {
                 cleanupTemp(downloadTmp, unpackedTmp)
                 refreshInstalledState()
@@ -143,6 +184,40 @@ class DictionaryPackManager(
                 )
             }
         }
+    }
+
+    private suspend fun downloadVerifyAndInstall(
+        downloadUrl: String,
+        expectedSha: String,
+        expectedTotal: Long,
+        downloadTmp: File,
+        unpackedTmp: File,
+    ) {
+        downloadToFile(downloadUrl, downloadTmp, expectedTotal)
+
+        _state.value = PackInstallState.Verifying
+        if (expectedSha.isNotEmpty()) {
+            val actualSha = sha256(downloadTmp)
+            if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                throw IllegalArgumentException("SHA-256 mismatch. Download may be corrupted or tampered.")
+            }
+        }
+
+        prepareAndInstall(downloadTmp, unpackedTmp)
+    }
+
+    companion object {
+        val DEFAULT_PACK = PackDescriptor(
+            packVersion = "2.0.0",
+            schemaVersion = 1,
+            entryCount = 90_497,
+            inflectionCount = 104_212,
+            compressedBytes = 31_728_483L,
+            uncompressedBytes = 75_796_480L,
+            sha256 = "2c0d580288b64e85f91ae34703f3265b6dddfdef51963a397bae256c92de54e6",
+            downloadUrl = "https://github.com/rhdev-studio/kamus/releases/download/v1.0.0/dict_full.db.gz",
+            sourceSummary = "Kaikki/Wiktionary (CC BY-SA 4.0), FreeDict (GPL/CC BY-SA), WordNet Bahasa I/B (MIT), Custom slang & domain CSV",
+        )
     }
 
     /**

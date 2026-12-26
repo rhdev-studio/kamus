@@ -36,6 +36,10 @@ data class KamusSemanticColors(
     val bookmarkActive: Color,
     val verbStripBg: Color,
     val verbStripBorder: Color,
+    val listenEnBg: Color,
+    val listenEnFg: Color,
+    val listenIdBg: Color,
+    val listenIdFg: Color,
 )
 
 private val LightSemanticColors = KamusSemanticColors(
@@ -55,6 +59,10 @@ private val LightSemanticColors = KamusSemanticColors(
     bookmarkActive = Color(0xFFC93545),
     verbStripBg = Color(0xFFF0F4FC),
     verbStripBorder = Color(0xFFD6E1F5),
+    listenEnBg = Color(0xFF1D4ED8),
+    listenEnFg = Color(0xFFFFFFFF),
+    listenIdBg = Color(0xFFC62828),
+    listenIdFg = Color(0xFFFFFFFF),
 )
 
 private val DarkSemanticColors = KamusSemanticColors(
@@ -74,6 +82,10 @@ private val DarkSemanticColors = KamusSemanticColors(
     bookmarkActive = Color(0xFFFF6B7A),
     verbStripBg = Color(0xFF16223A),
     verbStripBorder = Color(0xFF27395E),
+    listenEnBg = Color(0xFF2563EB),
+    listenEnFg = Color(0xFFFFFFFF),
+    listenIdBg = Color(0xFFD32F2F),
+    listenIdFg = Color(0xFFFFFFFF),
 )
 
 val LocalKamusColors = staticCompositionLocalOf { LightSemanticColors }

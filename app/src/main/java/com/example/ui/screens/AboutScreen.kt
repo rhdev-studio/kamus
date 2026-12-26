@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,12 +29,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Storage
+import java.text.NumberFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.DbStats
+import com.example.data.pack.PackDescriptor
 import com.example.data.pack.PackInstallState
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UiLanguage
@@ -332,14 +338,22 @@ fun AboutScreen(
                 }
             }
 
-            // Offline Dictionary Pack Manager (100k+ downloadable or local .db/.gz import)
+            // Offline Dictionary Pack Manager (one-tap GitHub Release download + local import)
             item(key = "pack_manager") {
                 OfflinePackManagerCard(
                     packState = packState,
+                    defaultPack = viewModel.defaultPack,
                     stats = stats,
                     manifestUrl = manifestUrlInput,
                     onManifestUrlChange = { manifestUrlInput = it },
-                    onDownloadClick = {
+                    onDefaultDownloadClick = {
+                        viewModel.downloadDefaultPack {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(strings.packInstalledToast)
+                            }
+                        }
+                    },
+                    onCustomDownloadClick = {
                         viewModel.downloadPack(manifestUrlInput) {
                             scope.launch {
                                 snackbarHostState.showSnackbar(strings.packInstalledToast)
@@ -506,17 +520,25 @@ fun AboutScreen(
 @Composable
 private fun OfflinePackManagerCard(
     packState: PackInstallState,
+    defaultPack: PackDescriptor,
     stats: DbStats?,
     manifestUrl: String,
     onManifestUrlChange: (String) -> Unit,
-    onDownloadClick: () -> Unit,
+    onDefaultDownloadClick: () -> Unit,
+    onCustomDownloadClick: () -> Unit,
     onImportClick: () -> Unit,
     onCancelClick: () -> Unit,
     onRemoveClick: () -> Unit,
     formatBytes: (Long) -> String,
 ) {
     val strings = LocalAppStrings.current
+    val numberFmt = remember { NumberFormat.getIntegerInstance() }
+    var showCustomSource by remember { mutableStateOf(false) }
+
     val isInstalled = packState is PackInstallState.Installed || stats?.isFullPack == true
+    val installedVersion = (packState as? PackInstallState.Installed)?.meta?.packVersion
+        ?: stats?.seedVersion?.takeIf { stats.isFullPack }
+    val isLatestInstalled = isInstalled && installedVersion == defaultPack.packVersion
     val isBusy = packState is PackInstallState.CheckingManifest ||
         packState is PackInstallState.Downloading ||
         packState is PackInstallState.Verifying ||
@@ -526,7 +548,7 @@ private fun OfflinePackManagerCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("offline_pack_manager_card"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
@@ -539,8 +561,9 @@ private fun OfflinePackManagerCard(
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Header row + status badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -548,20 +571,49 @@ private fun OfflinePackManagerCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloudDownload,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = strings.packCardTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isInstalled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isInstalled) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.CloudDownload
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = strings.packCardTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (isInstalled && !installedVersion.isNullOrBlank()) {
+                            Text(
+                                text = if (isLatestInstalled) {
+                                    strings.packUpToDateLabel(installedVersion)
+                                } else {
+                                    "v$installedVersion"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -590,6 +642,53 @@ private fun OfflinePackManagerCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            // Compact metrics strip (no URL input clutter)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    val entriesCount = if (isInstalled && (stats?.entryCount ?: 0) > 0) {
+                        stats!!.entryCount
+                    } else {
+                        defaultPack.entryCount
+                    }
+                    val formsCount = if (isInstalled && (stats?.inflectionCount ?: 0) > 0) {
+                        stats!!.inflectionCount
+                    } else {
+                        defaultPack.inflectionCount
+                    }
+                    val sizeBytes = if (isInstalled && (stats?.installedSizeBytes ?: 0L) > 0L) {
+                        stats!!.installedSizeBytes
+                    } else {
+                        defaultPack.compressedBytes
+                    }
+
+                    PackMetricColumn(
+                        value = numberFmt.format(entriesCount),
+                        label = strings.packMetricEntries,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PackMetricColumn(
+                        value = numberFmt.format(formsCount),
+                        label = strings.packMetricForms,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PackMetricColumn(
+                        value = formatBytes(sizeBytes),
+                        label = if (isInstalled) strings.packSizeLabel else strings.packMetricSize,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Active download/verify progress
             AnimatedVisibility(visible = isBusy) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val statusText = when (packState) {
@@ -616,14 +715,22 @@ private fun OfflinePackManagerCard(
                             .coerceIn(0f, 1f)
                         LinearProgressIndicator(
                             progress = { fraction },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp)),
                         )
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
                     }
                     TextButton(
                         onClick = onCancelClick,
-                        modifier = Modifier.testTag("pack_cancel_button"),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .testTag("pack_cancel_button"),
                     ) {
                         Text(strings.packCancelButton)
                     }
@@ -657,27 +764,14 @@ private fun OfflinePackManagerCard(
             }
 
             if (!isBusy) {
-                OutlinedTextField(
-                    value = manifestUrl,
-                    onValueChange = onManifestUrlChange,
-                    label = { Text(strings.packManifestUrlLabel) },
-                    placeholder = { Text(strings.packManifestUrlPlaceholder) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pack_manifest_url_input"),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                // One-tap primary Download button (no manifest URL typing needed)
+                if (!isLatestInstalled) {
                     Button(
-                        onClick = onDownloadClick,
-                        enabled = manifestUrl.trim().startsWith("https://", ignoreCase = true),
+                        onClick = onDefaultDownloadClick,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
                             .testTag("pack_download_button"),
                     ) {
                         Icon(
@@ -685,23 +779,35 @@ private fun OfflinePackManagerCard(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.packDownloadButton, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onImportClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pack_import_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isInstalled) {
+                                strings.packUpdateButton(defaultPack.packVersion)
+                            } else {
+                                strings.packDownloadFullButton(formatBytes(defaultPack.compressedBytes))
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.packImportButton, maxLines = 1)
                     }
+                }
+
+                // Secondary actions: local .db/.gz import & optional revert
+                OutlinedButton(
+                    onClick = onImportClick,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("pack_import_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.packImportButton, maxLines = 1)
                 }
 
                 if (isInstalled) {
@@ -709,6 +815,7 @@ private fun OfflinePackManagerCard(
                         onClick = onRemoveClick,
                         modifier = Modifier
                             .align(Alignment.End)
+                            .heightIn(min = 48.dp)
                             .testTag("pack_remove_button"),
                     ) {
                         Icon(
@@ -721,11 +828,101 @@ private fun OfflinePackManagerCard(
                         Text(
                             text = strings.packRemoveButton,
                             color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
                         )
+                    }
+                }
+
+                // Collapsible advanced option for custom manifest URLs
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showCustomSource = !showCustomSource }
+                        .padding(horizontal = 4.dp)
+                        .testTag("pack_custom_source_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = strings.packCustomSourceToggle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        imageVector = if (showCustomSource) {
+                            Icons.Rounded.ExpandLess
+                        } else {
+                            Icons.Rounded.ExpandMore
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                AnimatedVisibility(visible = showCustomSource) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = manifestUrl,
+                            onValueChange = onManifestUrlChange,
+                            label = { Text(strings.packManifestUrlLabel) },
+                            placeholder = { Text(strings.packManifestUrlPlaceholder) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pack_manifest_url_input"),
+                        )
+                        OutlinedButton(
+                            onClick = onCustomDownloadClick,
+                            enabled = manifestUrl.trim().startsWith("https://", ignoreCase = true),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("pack_custom_download_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.packCustomDownloadButton, maxLines = 1)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PackMetricColumn(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 

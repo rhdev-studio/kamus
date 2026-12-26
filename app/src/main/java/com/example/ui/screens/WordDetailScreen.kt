@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,12 +70,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EntryDetail
@@ -102,6 +107,7 @@ fun WordDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isBookmarked by viewModel.isBookmarked.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val activeTtsIsEnglish by viewModel.activeTtsIsEnglish.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val kamusColors = LocalKamusColors.current
     val clipboard = LocalClipboardManager.current
@@ -118,10 +124,11 @@ fun WordDetailScreen(
     )
 
     // Show friendly missing voice notice if offline TTS pack isn't installed
-    LaunchedEffect(ttsState, uiState) {
+    LaunchedEffect(ttsState, activeTtsIsEnglish, uiState) {
         if (ttsState == TtsState.VOICE_MISSING) {
             val detail = (uiState as? DetailUiState.Success)?.detail
-            val langName = if (detail?.summary?.isEnglish == true) "English" else "Indonesian"
+            val isEn = activeTtsIsEnglish ?: (detail?.summary?.isEnglish == true)
+            val langName = if (isEn) "English" else "Indonesian"
             snackbarHostState.showSnackbar(strings.detailTtsUnavailable(langName))
             viewModel.clearTtsNotice()
         }
@@ -132,8 +139,24 @@ fun WordDetailScreen(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding(),
+                modifier = if (uiState is DetailUiState.Success) {
+                    Modifier
+                } else {
+                    Modifier.navigationBarsPadding()
+                },
             )
+        },
+        bottomBar = {
+            val successState = uiState as? DetailUiState.Success
+            if (successState != null) {
+                ListenTtsBottomBar(
+                    detail = successState.detail,
+                    ttsState = ttsState,
+                    activeTtsIsEnglish = activeTtsIsEnglish,
+                    onListenEnglish = { viewModel.speakLanguage(isEnglish = true) },
+                    onListenIndonesian = { viewModel.speakLanguage(isEnglish = false) },
+                )
+            }
         },
         topBar = {
             Row(
@@ -223,6 +246,7 @@ fun WordDetailScreen(
                         DetailBody(
                             detail = state.detail,
                             ttsState = ttsState,
+                            activeTtsIsEnglish = activeTtsIsEnglish,
                             onSpeak = viewModel::speakHeadword,
                             onCopyForm = { value ->
                                 clipboard.setText(AnnotatedString(value))
@@ -244,6 +268,7 @@ fun WordDetailScreen(
 private fun DetailBody(
     detail: EntryDetail,
     ttsState: TtsState,
+    activeTtsIsEnglish: Boolean?,
     onSpeak: () -> Unit,
     onCopyForm: (String) -> Unit,
     onOpenEntry: (Int) -> Unit,
@@ -312,10 +337,15 @@ private fun DetailBody(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Block 1: Pronunciation Bar (IPA + Respelling + Lazy Android TTS)
+                    val headwordTtsState = if (activeTtsIsEnglish == null || activeTtsIsEnglish == detail.summary.isEnglish) {
+                        ttsState
+                    } else {
+                        TtsState.IDLE
+                    }
                     PronunciationBar(
                         ipa = detail.ipa,
                         respelling = detail.phoneticRespelling,
-                        ttsState = ttsState,
+                        ttsState = headwordTtsState,
                         onSpeak = onSpeak,
                     )
                 }
@@ -748,5 +778,133 @@ private fun SemanticChipGroup(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ListenTtsBottomBar(
+    detail: EntryDetail,
+    ttsState: TtsState,
+    activeTtsIsEnglish: Boolean?,
+    onListenEnglish: () -> Unit,
+    onListenIndonesian: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val kamusColors = LocalKamusColors.current
+
+    val englishText = if (detail.summary.isEnglish) {
+        detail.summary.headword
+    } else {
+        detail.summary.shortGloss.ifBlank { detail.senses.firstOrNull()?.translation.orEmpty() }
+    }.trim()
+    val indonesianText = if (!detail.summary.isEnglish) {
+        detail.summary.headword
+    } else {
+        detail.summary.shortGloss.ifBlank { detail.senses.firstOrNull()?.translation.orEmpty() }
+    }.trim()
+
+    val isEnSpeaking = ttsState == TtsState.SPEAKING && activeTtsIsEnglish == true
+    val isEnLoading = ttsState == TtsState.LOADING && activeTtsIsEnglish == true
+    val isIdSpeaking = ttsState == TtsState.SPEAKING && activeTtsIsEnglish == false
+    val isIdLoading = ttsState == TtsState.LOADING && activeTtsIsEnglish == false
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ListenActionButton(
+                        label = strings.detailListenEnglish,
+                        containerColor = kamusColors.listenEnBg,
+                        contentColor = kamusColors.listenEnFg,
+                        isSpeaking = isEnSpeaking,
+                        isLoading = isEnLoading,
+                        enabled = englishText.isNotEmpty(),
+                        onClick = onListenEnglish,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("detail_listen_en_button"),
+                    )
+                    ListenActionButton(
+                        label = strings.detailListenIndonesian,
+                        containerColor = kamusColors.listenIdBg,
+                        contentColor = kamusColors.listenIdFg,
+                        isSpeaking = isIdSpeaking,
+                        isLoading = isIdLoading,
+                        enabled = indonesianText.isNotEmpty(),
+                        onClick = onListenIndonesian,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("detail_listen_id_button"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListenActionButton(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    isSpeaking: Boolean,
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = containerColor.copy(alpha = 0.4f),
+            disabledContentColor = contentColor.copy(alpha = 0.7f),
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        modifier = modifier.heightIn(min = 52.dp),
+    ) {
+        when {
+            isLoading -> CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = contentColor,
+            )
+            isSpeaking -> Icon(
+                imageVector = Icons.Rounded.Stop,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            else -> Icon(
+                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

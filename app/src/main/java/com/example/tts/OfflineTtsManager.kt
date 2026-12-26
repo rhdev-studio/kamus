@@ -25,13 +25,19 @@ class OfflineTtsManager(private val appContext: Context) {
     private var isInitialized = false
     private var pendingText: String? = null
     private var pendingIsEnglish: Boolean = true
+    @Volatile
+    private var activeUtteranceId: String? = null
 
     private val _state = MutableStateFlow(TtsState.IDLE)
     val state: StateFlow<TtsState> = _state.asStateFlow()
 
+    private val _activeIsEnglish = MutableStateFlow<Boolean?>(null)
+    val activeIsEnglish: StateFlow<Boolean?> = _activeIsEnglish.asStateFlow()
+
     fun speak(text: String, isEnglish: Boolean) {
         pendingText = text
         pendingIsEnglish = isEnglish
+        _activeIsEnglish.value = isEnglish
         if (tts == null) {
             _state.value = TtsState.LOADING
             tts = TextToSpeech(appContext) { status ->
@@ -53,41 +59,65 @@ class OfflineTtsManager(private val appContext: Context) {
     }
 
     fun stop() {
+        activeUtteranceId = null
         tts?.stop()
         if (_state.value == TtsState.SPEAKING || _state.value == TtsState.LOADING) {
             _state.value = TtsState.IDLE
         }
+        _activeIsEnglish.value = null
     }
 
     fun clearMissingNotice() {
         if (_state.value == TtsState.VOICE_MISSING) {
             _state.value = TtsState.IDLE
+            _activeIsEnglish.value = null
         }
     }
 
     private fun attachListener() {
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                _state.value = TtsState.SPEAKING
+                if (utteranceId == null || utteranceId == activeUtteranceId) {
+                    _state.value = TtsState.SPEAKING
+                }
             }
 
             override fun onDone(utteranceId: String?) {
-                _state.value = TtsState.IDLE
+                if (utteranceId == null || utteranceId == activeUtteranceId) {
+                    activeUtteranceId = null
+                    _state.value = TtsState.IDLE
+                    _activeIsEnglish.value = null
+                }
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                if (utteranceId == null || utteranceId == activeUtteranceId) {
+                    activeUtteranceId = null
+                    _state.value = TtsState.IDLE
+                    _activeIsEnglish.value = null
+                }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                _state.value = TtsState.VOICE_MISSING
+                if (utteranceId == null || utteranceId == activeUtteranceId) {
+                    activeUtteranceId = null
+                    _state.value = TtsState.VOICE_MISSING
+                }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                _state.value = TtsState.VOICE_MISSING
+                if (utteranceId == null || utteranceId == activeUtteranceId) {
+                    activeUtteranceId = null
+                    _state.value = TtsState.VOICE_MISSING
+                }
             }
         })
     }
 
     private fun executeSpeak(text: String, isEnglish: Boolean) {
         val engine = tts ?: run {
+            activeUtteranceId = null
             _state.value = TtsState.VOICE_MISSING
             return
         }
@@ -102,6 +132,7 @@ class OfflineTtsManager(private val appContext: Context) {
             if (fbAvail == TextToSpeech.LANG_MISSING_DATA ||
                 fbAvail == TextToSpeech.LANG_NOT_SUPPORTED
             ) {
+                activeUtteranceId = null
                 _state.value = TtsState.VOICE_MISSING
                 return
             }
@@ -110,10 +141,13 @@ class OfflineTtsManager(private val appContext: Context) {
             engine.language = locale
         }
 
-        _state.value = TtsState.SPEAKING
         val utteranceId = UUID.randomUUID().toString()
+        activeUtteranceId = utteranceId
+        _activeIsEnglish.value = isEnglish
+        _state.value = TtsState.SPEAKING
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result != TextToSpeech.SUCCESS) {
+            activeUtteranceId = null
             _state.value = TtsState.VOICE_MISSING
         }
     }
