@@ -1,0 +1,6 @@
+{
+  "name": "Kamus",
+  "description": "Offline Indonesian–English dictionary with smart inflection lookup, verb forms, pronunciation, and semantic links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
